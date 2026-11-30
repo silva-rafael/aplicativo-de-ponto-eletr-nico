@@ -1,0 +1,314 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidWorkDays(days) {
+      return days is list && days.size() >= 1 && days.size() <= 7
+        && days[0] is int
+        && days.hasOnly([0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'rafaelribeirodasilva7@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'department', 'roleTitle', 'role', 'dailyTargetMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'department', 'roleTitle', 'role', 'dailyTargetMinutes', 'inviteId', 'scheduledEntryTime', 'scheduledExitTime', 'workDays', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 80
+        && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 80
+        && data.role in ['admin', 'employee']
+        && data.dailyTargetMinutes is int && data.dailyTargetMinutes >= 60 && data.dailyTargetMinutes <= 720
+        && (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128 && (data.inviteId == '' || data.inviteId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && (!('scheduledEntryTime' in data) || isValidHHMM(data.scheduledEntryTime))
+        && (!('scheduledExitTime' in data) || isValidHHMM(data.scheduledExitTime))
+        && (!('workDays' in data) || isValidWorkDays(data.workDays))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['token', 'email', 'displayName', 'department', 'roleTitle', 'dailyTargetMinutes', 'role', 'status', 'invitedBy', 'acceptedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['token', 'email', 'displayName', 'department', 'roleTitle', 'dailyTargetMinutes', 'role', 'status', 'invitedBy', 'acceptedByUid', 'scheduledEntryTime', 'scheduledExitTime', 'createdAt', 'updatedAt'])
+        && isValidId(data.token)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 80
+        && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 80
+        && data.dailyTargetMinutes is int && data.dailyTargetMinutes >= 60 && data.dailyTargetMinutes <= 720
+        && data.role == 'employee'
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.invitedBy)
+        && data.acceptedByUid is string && data.acceptedByUid.size() <= 128 && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
+        && (!('scheduledEntryTime' in data) || isValidHHMM(data.scheduledEntryTime))
+        && (!('scheduledExitTime' in data) || isValidHHMM(data.scheduledExitTime))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkplace(data) {
+      return data.keys().hasAll(['name', 'address', 'latitude', 'longitude', 'radiusMeters', 'allowRemoteException', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'address', 'latitude', 'longitude', 'radiusMeters', 'allowRemoteException', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 180
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.radiusMeters is number && data.radiusMeters >= 25 && data.radiusMeters <= 5000
+        && data.allowRemoteException is bool
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeEntry(data) {
+      return data.keys().hasAll(['userId', 'userName', 'userEmail', 'date', 'type', 'timestamp', 'clientTimeIso', 'latitude', 'longitude', 'accuracyMeters', 'workplaceId', 'workplaceName', 'distanceMeters', 'geoVerified', 'notes', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userEmail', 'date', 'type', 'timestamp', 'clientTimeIso', 'latitude', 'longitude', 'accuracyMeters', 'workplaceId', 'workplaceName', 'distanceMeters', 'geoVerified', 'notes', 'offlineRecorded', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 150
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.type in ['clock_in', 'break_start', 'break_end', 'clock_out']
+        && data.timestamp is timestamp
+        && data.clientTimeIso is string && data.clientTimeIso.size() >= 10 && data.clientTimeIso.size() <= 40
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 10000
+        && isValidId(data.workplaceId)
+        && data.workplaceName is string && data.workplaceName.size() >= 1 && data.workplaceName.size() <= 100
+        && data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 20000000
+        && data.geoVerified is bool
+        && data.notes is string && data.notes.size() <= 300
+        && (!('offlineRecorded' in data) || data.offlineRecorded is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTimeReport(data) {
+      return data.keys().hasAll(['userId', 'userName', 'periodStart', 'periodEnd', 'periodLabel', 'totalWorkedMinutes', 'totalExpectedMinutes', 'balanceMinutes', 'daysWorked', 'geoCompliancePercent', 'entryCount', 'generatedBy', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'periodStart', 'periodEnd', 'periodLabel', 'totalWorkedMinutes', 'totalExpectedMinutes', 'balanceMinutes', 'daysWorked', 'geoCompliancePercent', 'entryCount', 'generatedBy', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100
+        && data.periodStart is string && data.periodStart.size() == 10 && data.periodStart.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.periodEnd is string && data.periodEnd.size() == 10 && data.periodEnd.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.periodLabel is string && data.periodLabel.size() >= 2 && data.periodLabel.size() <= 80
+        && data.totalWorkedMinutes is int && data.totalWorkedMinutes >= 0 && data.totalWorkedMinutes <= 50000
+        && data.totalExpectedMinutes is int && data.totalExpectedMinutes >= 0 && data.totalExpectedMinutes <= 50000
+        && data.balanceMinutes is int && data.balanceMinutes >= -50000 && data.balanceMinutes <= 50000
+        && data.daysWorked is int && data.daysWorked >= 0 && data.daysWorked <= 366
+        && data.geoCompliancePercent is number && data.geoCompliancePercent >= 0 && data.geoCompliancePercent <= 100
+        && data.entryCount is int && data.entryCount >= 0 && data.entryCount <= 2000
+        && isValidId(data.generatedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHoliday(data) {
+      return data.keys().hasAll(['date', 'name', 'scope', 'recurring', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'name', 'scope', 'recurring', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.scope in ['national', 'company']
+        && data.recurring is bool
+        && data.notes is string && data.notes.size() <= 200
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /admins/{adminId} ---
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isVerified() && isValidId(adminId) && isValidAdminRecord(incoming())
+        && incoming().uid == adminId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isBootstrapAdmin() && adminId != request.auth.uid;
+    }
+
+    // --- Collection: /invites/{inviteId} ---
+    match /invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (isAdmin() || existing().email == request.auth.token.email.lower());
+      allow list: if isVerified() && (isBootstrapAdmin() || resource.data.email == request.auth.token.email.lower());
+      allow create: if isVerified() && isValidId(inviteId) && isValidInvite(incoming())
+        && isAdmin()
+        && incoming().token == inviteId
+        && incoming().status == 'pending'
+        && incoming().acceptedByUid == ''
+        && incoming().invitedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(inviteId) && isValidInvite(incoming())
+        && incoming().token == existing().token
+        && incoming().invitedBy == existing().invitedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'roleTitle', 'dailyTargetMinutes', 'scheduledEntryTime', 'scheduledExitTime', 'status', 'updatedAt'])) ||
+          (existing().status == 'pending'
+            && existing().email == request.auth.token.email.lower()
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt']))
+        );
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isBootstrapAdmin());
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'admin' && isBootstrapAdmin()) ||
+          (
+            'inviteId' in incoming()
+            && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'pending'
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+            && incoming().dailyTargetMinutes == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.dailyTargetMinutes
+            && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.acceptedByUid == request.auth.uid
+          )
+        );
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && ((!('inviteId' in existing()) && !('inviteId' in incoming())) || incoming().inviteId == existing().inviteId)
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'roleTitle', 'role', 'dailyTargetMinutes', 'scheduledEntryTime', 'scheduledExitTime', 'workDays', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().dailyTargetMinutes == existing().dailyTargetMinutes && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'roleTitle', 'scheduledEntryTime', 'scheduledExitTime', 'workDays', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // --- Collection: /workplaces/{workplaceId} ---
+    match /workplaces/{workplaceId} {
+      allow get: if isVerified() && isValidId(workplaceId) && (existing().active == true || isAdmin());
+      allow list: if isVerified() && (resource.data.active == true || isBootstrapAdmin());
+      allow create: if isVerified() && isValidId(workplaceId) && isValidWorkplace(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified() && isValidId(workplaceId) && isValidWorkplace(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'latitude', 'longitude', 'radiusMeters', 'allowRemoteException', 'active', 'updatedAt']);
+      allow delete: if isValidId(workplaceId) && isAdmin();
+    }
+
+    // --- Collection: /timeEntries/{entryId} ---
+    match /timeEntries/{entryId} {
+      allow get: if isVerified() && isValidId(entryId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.userId == request.auth.uid || isBootstrapAdmin());
+      allow create: if isVerified() && isValidId(entryId) && isValidTimeEntry(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().timestamp == request.time
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().userId))
+        && exists(/databases/$(database)/documents/workplaces/$(incoming().workplaceId))
+        && get(/databases/$(database)/documents/workplaces/$(incoming().workplaceId)).data.active == true
+        && (incoming().geoVerified == true || get(/databases/$(database)/documents/workplaces/$(incoming().workplaceId)).data.allowRemoteException == true);
+      allow update: if isVerified() && isValidId(entryId) && isValidTimeEntry(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && exists(/databases/$(database)/documents/workplaces/$(incoming().workplaceId))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'notes', 'workplaceId', 'workplaceName', 'geoVerified']);
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // --- Collection: /reports/{reportId} ---
+    match /reports/{reportId} {
+      allow get: if isVerified() && isValidId(reportId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.userId == request.auth.uid || isBootstrapAdmin());
+      allow create: if isVerified() && isValidId(reportId) && isValidTimeReport(incoming())
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().generatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().userId));
+      allow update: if false;
+      allow delete: if isValidId(reportId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // --- Collection: /holidays/{holidayId} ---
+    match /holidays/{holidayId} {
+      allow get: if isVerified() && isValidId(holidayId);
+      allow list: if isVerified() && (resource.data.scope in ['national', 'company'] || isBootstrapAdmin());
+      allow create: if isVerified() && isValidId(holidayId) && isValidHoliday(incoming())
+        && isAdmin()
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(holidayId) && isValidHoliday(incoming())
+        && isAdmin()
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'name', 'scope', 'recurring', 'notes', 'updatedAt']);
+      allow delete: if isValidId(holidayId) && isAdmin();
+    }
+  }
+}

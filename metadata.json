@@ -1,0 +1,6 @@
+{
+  "name": "CronoPonto",
+  "description": "Sistema de ponto eletrônico mobile-first com autenticação por geolocalização e relatórios automáticos de jornada.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
